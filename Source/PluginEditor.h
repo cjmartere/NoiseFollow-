@@ -1,13 +1,15 @@
 #pragma once
 #include "PluginProcessor.h"
 
-class MonoProLook : public juce::LookAndFeel_V4
+class EtherealLook : public juce::LookAndFeel_V4
 {
 public:
-    MonoProLook();
+    EtherealLook();
     void drawRotarySlider (juce::Graphics&, int x, int y, int w, int h, float pos, float a0, float a1, juce::Slider&) override;
     void drawButtonBackground (juce::Graphics&, juce::Button&, const juce::Colour&, bool, bool) override;
+    void drawButtonText (juce::Graphics&, juce::TextButton&, bool, bool) override;
     juce::Font getTextButtonFont (juce::TextButton&, int) override;
+    juce::Label* createSliderTextBox (juce::Slider&) override;
 };
 
 class NoiseFollowCanvas : public juce::Component,
@@ -19,7 +21,7 @@ public:
     ~NoiseFollowCanvas() override;
 
     static constexpr int baseW = 960;
-    static constexpr int baseH = 650;
+    static constexpr int baseH = 660;
 
     void paint (juce::Graphics&) override;
     void paintOverChildren (juce::Graphics&) override;
@@ -40,24 +42,25 @@ public:
 private:
     void timerCallback() override;
     void setActiveTab (int tab);
+    void selectEqBand (int bandIdx);
     void updateChoiceButtons();
     void openSampleChooser();
     void showPresetMenu();
     void savePresetChooser();
 
-    void drawScope (juce::Graphics& g);
+    void drawWindVisualizer (juce::Graphics& g);
     void drawSampleWaveform (juce::Graphics& g, juce::Rectangle<float> r);
     void drawLfoVis (juce::Graphics& g, juce::Rectangle<float> r);
     void drawDistortionCurve (juce::Graphics& g, juce::Rectangle<float> r);
     void drawEqCurve (juce::Graphics& g, juce::Rectangle<float> r);
     void drawStereoScope (juce::Graphics& g, juce::Rectangle<float> r);
-    void drawVerticalMeter (juce::Graphics& g, juce::Rectangle<float> r, float level, const char* label);
+    void drawElegantMeter (juce::Graphics& g, juce::Rectangle<float> r, float level, float peak, const char* label);
 
     juce::Point<float> eqNodePos (int bandIdx, juce::Rectangle<float> r) const;
     int hitTestEqNode (juce::Point<float> pos) const;
 
     NoiseFollowProcessor& proc;
-    MonoProLook look;
+    EtherealLook look;
 
     struct Knob
     {
@@ -67,36 +70,41 @@ private:
         int tab = -1;
     };
 
-    std::array<Knob, 42> knobs;
+    // 32 standard knobs + 3 dynamic Selected-EQ-Band knobs
+    std::array<Knob, 32> knobs;
+    std::array<Knob, 3>  eqSelectedKnobs;
+
     juce::OwnedArray<juce::TextButton> typeButtons;
     juce::OwnedArray<juce::TextButton> tabButtons;
     juce::OwnedArray<juce::TextButton> detButtons;
     juce::OwnedArray<juce::TextButton> fltModeButtons;
     juce::OwnedArray<juce::TextButton> lfoShapeButtons;
     juce::OwnedArray<juce::TextButton> distButtons;
+    juce::OwnedArray<juce::TextButton> clipButtons;
+    juce::OwnedArray<juce::TextButton> eqBandButtons;
 
-    // Header preset & workflow buttons
+    // Header preset & workflow
     juce::TextButton prevPresetBtn { "<" };
-    juce::TextButton presetMenuBtn { "MID+HI TIGHT" };
+    juce::TextButton presetMenuBtn { "AIRY TIGHT TOP" };
     juce::TextButton nextPresetBtn { ">" };
     juce::TextButton savePresetBtn { "SAVE" };
     juce::TextButton mutateBtn     { "MUTATE" };
-    juce::TextButton abBtn         { "A / B" };
+    juce::TextButton abBtn         { "SLOT A" };
     juce::TextButton copyAbBtn     { "COPY" };
 
-    juce::TextButton audioPitchButton { "AUDIO PITCH" };
+    juce::TextButton audioPitchButton { "PITCH TRK" };
     juce::TextButton importButton     { "IMPORT" };
-    juce::TextButton scButton         { "SIDECHAIN" };
+    juce::TextButton scButton         { "SC" };
 
-    // Per-module bypass toggles
+    // Bypass toggles
     juce::TextButton fltOnBtn    { "ON" };
     juce::TextButton lfoOnBtn    { "ON" };
     juce::TextButton distOnBtn   { "ON" };
     juce::TextButton eqOnBtn     { "ON" };
     juce::TextButton stereoOnBtn { "ON" };
 
-    // Sample tab buttons
-    juce::TextButton smpLoadBtn     { "LOAD SAMPLE" };
+    // Sample controls
+    juce::TextButton smpLoadBtn     { "LOAD AUDIO" };
     juce::TextButton smpRevBtn      { "REVERSE" };
     juce::TextButton smpPingPongBtn { "PING-PONG" };
     juce::TextButton smpRndStartBtn { "RND START" };
@@ -113,11 +121,15 @@ private:
     juce::Rectangle<int> sampleVisArea, lfoVisArea, distVisArea, eqVisArea, stereoVisArea;
     juce::Rectangle<int> meterInArea, meterNzArea;
 
-    std::vector<juce::Point<float>> particles;
+    struct WindMote { float x, y, speed, size, phase; };
+    std::vector<WindMote> motes;
+    float windTime = 0.f;
     juce::Random rnd;
+
     int activeTab = 0;
+    int selectedEqBand = 2;
     int hoveredEqNode = -1, draggedEqNode = -1;
-    int draggedSampleHandle = 0; // 0=none, 1=start, 2=end
+    int draggedSampleHandle = 0;
     bool isDraggingFile = false;
 };
 

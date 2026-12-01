@@ -1,0 +1,20 @@
+name: Build NoiseFollow
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          if [ -d noisefollow ] && [ ! -f CMakeLists.txt ]; then cd noisefollow; fi
+          git clone --depth 1 --branch 8.0.4 https://github.com/juce-framework/JUCE.git JUCE
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+          cmake --build build --config Release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NoiseFollow-Mac
+          path: |
+            build/NoiseFollow_artefacts/Release/VST3
+            build/NoiseFollow_artefacts/Release/AU
+            noisefollow/build/NoiseFollow_artefacts/Release/VST3
+            noisefollow/build/NoiseFollow_artefacts/Release/AU

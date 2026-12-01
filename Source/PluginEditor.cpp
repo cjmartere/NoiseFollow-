@@ -1,62 +1,90 @@
 #include "PluginEditor.h"
 
 namespace mono {
-    const juce::Colour bg     { 0xff0b0b0d };
-    const juce::Colour panel  { 0xff121216 };
-    const juce::Colour well   { 0xff070709 };
-    const juce::Colour dial   { 0xff1a1a20 };
-    const juce::Colour border { 0xff272730 };
-    const juce::Colour white  { 0xfff5f5f7 };
-    const juce::Colour silver { 0xffb8b8c2 };
-    const juce::Colour muted  { 0xff70707c };
-    const juce::Colour track  { 0xff26262f };
+    const juce::Colour bgTop  { 0xff111115 };
+    const juce::Colour bgBot  { 0xff08080a };
+    const juce::Colour panel  { 0xff131318 };
+    const juce::Colour well   { 0xff060608 };
+    const juce::Colour dialHi { 0xff22222a };
+    const juce::Colour dialLo { 0xff141419 };
+    const juce::Colour border { 0xff292933 };
+    const juce::Colour white  { 0xfff7f7fa };
+    const juce::Colour silver { 0xffc0c0ca };
+    const juce::Colour muted  { 0xff747482 };
+    const juce::Colour track  { 0xff272732 };
 }
 
-MonoStudioLook::MonoStudioLook()
+MonoHardwareLook::MonoHardwareLook()
 {
     setColour (juce::Label::textColourId, mono::muted);
     setColour (juce::Slider::textBoxTextColourId, mono::silver);
     setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
     setColour (juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
     setColour (juce::TextButton::textColourOffId, mono::silver);
-    setColour (juce::TextButton::textColourOnId, mono::bg);
+    setColour (juce::TextButton::textColourOnId, mono::bgBot);
 }
 
-juce::Font MonoStudioLook::getTextButtonFont (juce::TextButton&, int)
+juce::Font MonoHardwareLook::getTextButtonFont (juce::TextButton&, int)
 {
     return juce::Font (juce::FontOptions (10.5f, juce::Font::bold));
 }
 
-void MonoStudioLook::drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, float pos, float a0, float a1, juce::Slider&)
+void MonoHardwareLook::drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, float pos, float a0, float a1, juce::Slider& s)
 {
     auto b = juce::Rectangle<float> ((float) x, (float) y, (float) w, (float) h).reduced (4.f);
     const float r = juce::jmin (b.getWidth(), b.getHeight()) * 0.5f;
     const auto c = b.getCentre();
     const float ang = a0 + pos * (a1 - a0);
+    const bool hot = s.isMouseOverOrDragging();
 
+    // Precision hardware tick ring (15 micro-ticks)
+    const int numTicks = 15;
+    for (int t = 0; t < numTicks; ++t)
+    {
+        const float frac = (float) t / (float) (numTicks - 1);
+        const float ta = a0 + frac * (a1 - a0);
+        const bool lit = frac <= pos + 0.005f;
+        auto pOut = c.getPointOnCircumference (r * 1.00f, ta);
+        auto pIn  = c.getPointOnCircumference (r * (t % 7 == 0 ? 0.89f : 0.93f), ta);
+        g.setColour (lit ? mono::white.withAlpha (hot ? 0.9f : 0.65f) : mono::white.withAlpha (0.12f));
+        g.drawLine ({ pIn, pOut }, t % 7 == 0 ? 1.3f : 1.0f);
+    }
+
+    // Recessed arc track
     juce::Path trk;
-    trk.addCentredArc (c.x, c.y, r * 0.90f, r * 0.90f, 0.f, a0, a1, true);
+    trk.addCentredArc (c.x, c.y, r * 0.80f, r * 0.80f, 0.f, a0, a1, true);
     g.setColour (mono::track);
     g.strokePath (trk, juce::PathStrokeType (2.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
+    // Active crisp white arc
     juce::Path val;
-    val.addCentredArc (c.x, c.y, r * 0.90f, r * 0.90f, 0.f, a0, ang, true);
+    val.addCentredArc (c.x, c.y, r * 0.80f, r * 0.80f, 0.f, a0, ang, true);
+    if (hot)
+    {
+        g.setColour (mono::white.withAlpha (0.18f));
+        g.strokePath (val, juce::PathStrokeType (5.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    }
     g.setColour (mono::white);
     g.strokePath (val, juce::PathStrokeType (2.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
-    const float capR = r * 0.69f;
-    g.setColour (mono::dial);
+    // Machined metallic dial cap
+    const float capR = r * 0.61f;
+    juce::ColourGradient capGrad (mono::dialHi, c.x, c.y - capR, mono::dialLo, c.x, c.y + capR, false);
+    g.setGradientFill (capGrad);
     g.fillEllipse (c.x - capR, c.y - capR, capR * 2.f, capR * 2.f);
-    g.setColour (mono::border.brighter (0.18f));
+
+    // Subtle specular rim
+    g.setColour (hot ? mono::white.withAlpha (0.55f) : mono::white.withAlpha (0.14f));
     g.drawEllipse (c.x - capR, c.y - capR, capR * 2.f, capR * 2.f, 1.f);
 
-    auto p0 = c.getPointOnCircumference (capR * 0.28f, ang);
+    // Precision white pointer notch
+    auto p0 = c.getPointOnCircumference (capR * 0.24f, ang);
     auto p1 = c.getPointOnCircumference (capR * 0.86f, ang);
     g.setColour (mono::white);
-    g.drawLine ({ p0, p1 }, 1.9f);
+    g.drawLine ({ p0, p1 }, 2.0f);
 }
 
-void MonoStudioLook::drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce::Colour&, bool over, bool down)
+void MonoHardwareLook::drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce::Colour&, bool over, bool down)
 {
     auto r = b.getLocalBounds().toFloat().reduced (1.f);
     if (b.getToggleState())
@@ -66,7 +94,9 @@ void MonoStudioLook::drawButtonBackground (juce::Graphics& g, juce::Button& b, c
     }
     else
     {
-        g.setColour (down ? mono::border : (over ? mono::dial.brighter (0.12f) : mono::panel));
+        juce::ColourGradient grad (over ? mono::dialHi : mono::panel.brighter (0.04f), r.getX(), r.getY(),
+                                   down ? mono::border : mono::panel.darker (0.12f), r.getX(), r.getBottom(), false);
+        g.setGradientFill (grad);
         g.fillRoundedRectangle (r, 4.f);
         g.setColour (over ? mono::silver.withAlpha (0.55f) : mono::border);
         g.drawRoundedRectangle (r, 4.f, 1.f);
@@ -75,27 +105,31 @@ void MonoStudioLook::drawButtonBackground (juce::Graphics& g, juce::Button& b, c
 
 struct KnobSpec { const char* id; const char* name; int tab; };
 
-static const KnobSpec kSpecs[30] = {
-    // Tab 0: MAIN (0..11)
+static const KnobSpec kSpecs[32] = {
+    // Tab 0: MAIN (0..13)
     { "pitch",      "PITCH",      0 },
-    { "keytrack",   "KEY TRACK",  0 },
+    { "keytrack",   "PITCH TRK",  0 },
     { "color",      "TONE",       0 },
+
     { "attack",     "ATTACK",     0 },
     { "release",    "RELEASE",    0 },
     { "sens",       "SENS",       0 },
     { "gate",       "GATE",       0 },
+    { "glue",       "GLUE",       0 },
+    { "detHp",      "DET HP",     0 },
     { "depth",      "FOLLOW",     0 },
+
     { "cutoff",     "CUTOFF",     0 },
     { "track",      "FLT FOLLOW", 0 },
+    { "bright",     "BRIGHTNESS", 0 },
     { "reso",       "RESO",       0 },
-    { "keyflt",     "KEY -> FLT", 0 },
 
-    // Tab 1: DISTORTION (12..14)
+    // Tab 1: DISTORTION (14..16)
     { "distDrive",  "DRIVE",      1 },
     { "distTone",   "TONE",       1 },
     { "distMix",    "MIX",        1 },
 
-    // Tab 2: EQ (15..22)
+    // Tab 2: EQ (17..24)
     { "hp",         "HP FREQ",    2 },
     { "eqLowFreq",  "LOW FREQ",   2 },
     { "eqLowGain",  "LOW GAIN",   2 },
@@ -105,14 +139,14 @@ static const KnobSpec kSpecs[30] = {
     { "eqHighFreq", "HI FREQ",    2 },
     { "eqHighGain", "HI GAIN",    2 },
 
-    // Tab 3: STEREO (23..27)
+    // Tab 3: STEREO (25..29)
     { "width",      "WIDTH",      3 },
     { "haas",       "HAAS",       3 },
     { "monoBass",   "MONO <",     3 },
     { "spread",     "SPREAD",     3 },
     { "pan",        "PAN",        3 },
 
-    // Always visible: OUTPUT (28..29)
+    // Always visible: OUTPUT (30..31)
     { "noise",      "NOISE",     -1 },
     { "dry",        "DRY",       -1 }
 };
@@ -149,10 +183,10 @@ NoiseFollowEditor::NoiseFollowEditor (NoiseFollowProcessor& p) : AudioProcessorE
         auto& k = knobs[i];
         k.tab = kSpecs[i].tab;
         k.s.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
-        k.s.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 70, 15);
+        k.s.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 68, 15);
         k.l.setText (kSpecs[i].name, juce::dontSendNotification);
         k.l.setJustificationType (juce::Justification::centred);
-        k.l.setFont (juce::FontOptions (9.5f, juce::Font::bold));
+        k.l.setFont (juce::FontOptions (9.2f, juce::Font::bold));
         k.l.setColour (juce::Label::textColourId, mono::muted);
         addAndMakeVisible (k.s);
         addAndMakeVisible (k.l);
@@ -166,37 +200,41 @@ NoiseFollowEditor::NoiseFollowEditor (NoiseFollowProcessor& p) : AudioProcessorE
     knobs[0].s.textFromValueFunction  = stFmt;
     knobs[1].s.textFromValueFunction  = pctFmt;
     knobs[2].s.textFromValueFunction  = signedPctFmt;
+
     knobs[3].s.textFromValueFunction  = msFmt;
     knobs[4].s.textFromValueFunction  = msFmt;
     knobs[5].s.textFromValueFunction  = dbFmt;
     knobs[6].s.textFromValueFunction  = dbFmt;
     knobs[7].s.textFromValueFunction  = pctFmt;
     knobs[8].s.textFromValueFunction  = hzFmt;
-    knobs[9].s.textFromValueFunction  = signedPctFmt;
-    knobs[10].s.textFromValueFunction = [] (double v) { return juce::String (v, 1); };
-    knobs[11].s.textFromValueFunction = pctFmt;
+    knobs[9].s.textFromValueFunction  = pctFmt;
 
+    knobs[10].s.textFromValueFunction = hzFmt;
+    knobs[11].s.textFromValueFunction = signedPctFmt;
     knobs[12].s.textFromValueFunction = pctFmt;
-    knobs[13].s.textFromValueFunction = hzFmt;
-    knobs[14].s.textFromValueFunction = pctFmt;
+    knobs[13].s.textFromValueFunction = [] (double v) { return juce::String (v, 1); };
 
+    knobs[14].s.textFromValueFunction = pctFmt;
     knobs[15].s.textFromValueFunction = hzFmt;
-    knobs[16].s.textFromValueFunction = hzFmt;
-    knobs[17].s.textFromValueFunction = signedDbFmt;
+    knobs[16].s.textFromValueFunction = pctFmt;
+
+    knobs[17].s.textFromValueFunction = hzFmt;
     knobs[18].s.textFromValueFunction = hzFmt;
     knobs[19].s.textFromValueFunction = signedDbFmt;
-    knobs[20].s.textFromValueFunction = [] (double v) { return juce::String (v, 1); };
-    knobs[21].s.textFromValueFunction = hzFmt;
-    knobs[22].s.textFromValueFunction = signedDbFmt;
+    knobs[20].s.textFromValueFunction = hzFmt;
+    knobs[21].s.textFromValueFunction = signedDbFmt;
+    knobs[22].s.textFromValueFunction = [] (double v) { return juce::String (v, 1); };
+    knobs[23].s.textFromValueFunction = hzFmt;
+    knobs[24].s.textFromValueFunction = signedDbFmt;
 
-    knobs[23].s.textFromValueFunction = pctFmt;
-    knobs[24].s.textFromValueFunction = msFmt;
-    knobs[25].s.textFromValueFunction = hzFmt;
-    knobs[26].s.textFromValueFunction = pctFmt;
-    knobs[27].s.textFromValueFunction = panFmt;
+    knobs[25].s.textFromValueFunction = pctFmt;
+    knobs[26].s.textFromValueFunction = msFmt;
+    knobs[27].s.textFromValueFunction = hzFmt;
+    knobs[28].s.textFromValueFunction = pctFmt;
+    knobs[29].s.textFromValueFunction = panFmt;
 
-    knobs[28].s.textFromValueFunction = dbFmt;
-    knobs[29].s.textFromValueFunction = dbFmt;
+    knobs[30].s.textFromValueFunction = dbFmt;
+    knobs[31].s.textFromValueFunction = dbFmt;
 
     for (auto& k : knobs) k.s.updateText();
 
@@ -243,6 +281,10 @@ NoiseFollowEditor::NoiseFollowEditor (NoiseFollowProcessor& p) : AudioProcessorE
         addAndMakeVisible (b);
     }
 
+    audioPitchButton.setClickingTogglesState (true);
+    addAndMakeVisible (audioPitchButton);
+    audioPitchAtt = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, "audioPitch", audioPitchButton);
+
     importButton.onClick = [this] { openSampleChooser(); };
     addAndMakeVisible (importButton);
 
@@ -254,10 +296,10 @@ NoiseFollowEditor::NoiseFollowEditor (NoiseFollowProcessor& p) : AudioProcessorE
     addAndMakeVisible (soloButton);
     soloAtt = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, "solo", soloButton);
 
-    for (int i = 0; i < 95; ++i)
+    for (int i = 0; i < 110; ++i)
         particles.push_back ({ rnd.nextFloat(), rnd.nextFloat() });
 
-    setSize (860, 590);
+    setSize (880, 600);
     setActiveTab (0);
     updateTypeUI();
     updateDistModeUI();
@@ -364,23 +406,26 @@ void NoiseFollowEditor::drawScope (juce::Graphics& g)
     g.reduceClipRegion (scopeArea.reduced (1));
 
     // Precision grid
-    g.setColour (mono::white.withAlpha (0.035f));
+    g.setColour (mono::white.withAlpha (0.032f));
     for (int gx = scopeArea.getX() + 32; gx < scopeArea.getRight(); gx += 32)
         g.drawVerticalLine (gx, s.getY(), s.getBottom());
-    for (int gy = scopeArea.getY() + 32; gy < scopeArea.getBottom(); gy += 32)
+    for (int gy = scopeArea.getY() + 28; gy < scopeArea.getBottom(); gy += 28)
         g.drawHorizontalLine (gy, s.getX(), s.getRight());
     g.setColour (mono::white.withAlpha (0.06f));
     g.drawHorizontalLine ((int) s.getCentreY(), s.getX(), s.getRight());
 
-    const float envNow = juce::jlimit (0.f, 1.f, proc.currentEnv.load());
+    const float envNow    = juce::jlimit (0.f, 1.f, proc.currentEnv.load());
+    const float brightNow = juce::jlimit (0.f, 1.f, proc.currentBright.load());
+
+    // Reactive monochrome grain particles (speed scales with env + brightness)
     for (auto& pt : particles)
     {
-        pt.x += 0.0014f + envNow * 0.016f * (0.4f + 0.6f * rnd.nextFloat());
+        pt.x += 0.0014f + (envNow * 0.015f + brightNow * 0.012f) * (0.35f + 0.65f * rnd.nextFloat());
         if (pt.x > 1.f) { pt.x = 0.f; pt.y = rnd.nextFloat(); }
         const float px = s.getX() + pt.x * s.getWidth();
-        const float py = s.getY() + 26.f + pt.y * (s.getHeight() - 36.f) + (rnd.nextFloat() - 0.5f) * envNow * 14.f;
-        const float sz = 1.2f + envNow * 1.8f;
-        g.setColour (mono::white.withAlpha (0.08f + 0.48f * envNow));
+        const float py = s.getY() + 28.f + pt.y * (s.getHeight() - 38.f) + (rnd.nextFloat() - 0.5f) * (envNow + brightNow) * 12.f;
+        const float sz = 1.1f + (envNow + brightNow * 0.5f) * 1.8f;
+        g.setColour (mono::white.withAlpha (0.07f + 0.50f * std::max (envNow, brightNow)));
         g.fillEllipse (px, py, sz, sz);
     }
 
@@ -390,21 +435,29 @@ void NoiseFollowEditor::drawScope (juce::Graphics& g)
     const float usableH = s.getHeight() - topPad - botPad;
     const float cy = s.getY() + topPad + usableH * 0.5f;
 
-    juce::Path envLine, envFill;
+    juce::Path inLine, envLine, envFill;
     for (int i = 0; i < N; ++i)
     {
         const auto idx = (size_t) ((w0 + i) % N);
         const float x = s.getX() + s.getWidth() * (float) i / (float) (N - 1);
         const float e = juce::jlimit (0.f, 1.f, proc.envScope[idx].load());
         const float nz = juce::jlimit (0.f, 1.f, proc.noiseScope[idx].load() * 2.2f);
+        const float inW = juce::jlimit (-1.f, 1.f, proc.inScope[idx].load());
 
+        // Background input bass wave
+        const float iy = cy - inW * usableH * 0.42f;
+        if (i == 0) inLine.startNewSubPath (x, iy);
+        else inLine.lineTo (x, iy);
+
+        // Mirrored crispy noise texture bars
         const float barH = nz * usableH * 0.46f * (0.65f + 0.35f * rnd.nextFloat());
         if (barH > 0.5f)
         {
-            g.setColour (mono::white.withAlpha (0.24f));
+            g.setColour (mono::white.withAlpha (0.28f));
             g.drawVerticalLine ((int) x, cy - barH, cy + barH);
         }
 
+        // Foreground envelope curve
         const float ey = s.getBottom() - botPad - e * usableH;
         if (i == 0)
         {
@@ -421,51 +474,79 @@ void NoiseFollowEditor::drawScope (juce::Graphics& g)
     envFill.lineTo (s.getRight(), s.getBottom() - botPad);
     envFill.closeSubPath();
 
-    juce::ColourGradient fillGrad (mono::white.withAlpha (0.14f), 0.f, s.getY() + topPad,
+    // Subtle input bass waveform trace
+    g.setColour (mono::white.withAlpha (0.14f));
+    g.strokePath (inLine, juce::PathStrokeType (1.2f));
+
+    // Envelope gradient fill + razor-sharp white trace
+    juce::ColourGradient fillGrad (mono::white.withAlpha (0.15f), 0.f, s.getY() + topPad,
                                    mono::white.withAlpha (0.0f), 0.f, s.getBottom(), false);
     g.setGradientFill (fillGrad);
     g.fillPath (envFill);
 
     g.setColour (mono::white);
-    g.strokePath (envLine, juce::PathStrokeType (1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    g.strokePath (envLine, juce::PathStrokeType (1.9f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
-    // Top HUD strip
-    g.setColour (mono::bg.withAlpha (0.76f));
+    // Top HUD telemetry bar
+    g.setColour (mono::bgBot.withAlpha (0.82f));
     g.fillRect (s.getX(), s.getY(), s.getWidth(), 24.f);
-    g.setColour (mono::border.withAlpha (0.7f));
+    g.setColour (mono::border.withAlpha (0.75f));
     g.drawHorizontalLine ((int) s.getY() + 24, s.getX(), s.getRight());
 
-    g.setFont (juce::FontOptions (9.5f, juce::Font::bold));
+    g.setFont (juce::FontOptions (9.2f, juce::Font::bold));
+
+    // ENV live meter
     g.setColour (mono::muted);
     g.drawText ("ENV", (int) s.getX() + 10, (int) s.getY() + 6, 26, 12, juce::Justification::left);
-
-    juce::Rectangle<float> meterBg (s.getX() + 38.f, s.getY() + 9.f, 70.f, 6.f);
+    juce::Rectangle<float> envBar (s.getX() + 36.f, s.getY() + 9.f, 54.f, 6.f);
     g.setColour (mono::track);
-    g.fillRoundedRectangle (meterBg, 2.f);
+    g.fillRoundedRectangle (envBar, 2.f);
     g.setColour (mono::white);
-    g.fillRoundedRectangle (meterBg.withWidth (meterBg.getWidth() * envNow), 2.f);
+    g.fillRoundedRectangle (envBar.withWidth (envBar.getWidth() * envNow), 2.f);
 
+    // BRIGHTNESS live meter
+    g.setColour (mono::muted);
+    g.drawText ("BRIGHT", (int) s.getX() + 104, (int) s.getY() + 6, 44, 12, juce::Justification::left);
+    juce::Rectangle<float> brBar (s.getX() + 148.f, s.getY() + 9.f, 54.f, 6.f);
+    g.setColour (mono::track);
+    g.fillRoundedRectangle (brBar, 2.f);
     g.setColour (mono::silver);
-    g.drawText (juce::String (juce::roundToInt (envNow * 100.f)) + "%",
-                (int) meterBg.getRight() + 6, (int) s.getY() + 6, 34, 12, juce::Justification::left);
+    g.fillRoundedRectangle (brBar.withWidth (brBar.getWidth() * brightNow), 2.f);
 
-    // Live filter cutoff
+    // Live modulated Filter Cutoff
     const float modCut = proc.currentCutoff.load();
     const juce::String cutText = modCut >= 1000.f
         ? (juce::String (modCut / 1000.f, 1) + " kHz")
         : (juce::String (juce::roundToInt (modCut)) + " Hz");
     g.setColour (mono::muted);
-    g.drawText ("FILTER", (int) s.getX() + 166, (int) s.getY() + 6, 42, 12, juce::Justification::left);
+    g.drawText ("FILTER", (int) s.getX() + 218, (int) s.getY() + 6, 42, 12, juce::Justification::left);
     g.setColour (mono::white);
-    g.drawText (cutText, (int) s.getX() + 210, (int) s.getY() + 6, 58, 12, juce::Justification::left);
+    g.drawText (cutText, (int) s.getX() + 260, (int) s.getY() + 6, 56, 12, juce::Justification::left);
 
-    // Live MIDI Key Track note
-    const int note = proc.activeMidiNote.load();
-    const juce::String noteStr = (note >= 0) ? juce::MidiMessage::getMidiNoteName (note, true, true, 3) : "---";
+    // Live Pitch readout (Audio Pitch Hz + Note, or MIDI Note)
+    const bool useAud = proc.apvts.getRawParameterValue ("audioPitch")->load() > 0.5f;
+    juce::String pitchLabel = useAud ? "PITCH" : "MIDI";
+    juce::String pitchVal = "---";
+    if (useAud)
+    {
+        const float hz = proc.detectedPitchHz.load();
+        if (hz > 25.f)
+        {
+            const int midiNote = juce::roundToInt (69.0 + 12.0 * std::log2 ((double) hz / 440.0));
+            pitchVal = juce::MidiMessage::getMidiNoteName (juce::jlimit (0, 127, midiNote), true, true, 3)
+                       + "  " + juce::String (juce::roundToInt (hz)) + "Hz";
+        }
+    }
+    else
+    {
+        const int note = proc.activeMidiNote.load();
+        if (note >= 0) pitchVal = juce::MidiMessage::getMidiNoteName (note, true, true, 3);
+    }
+
     g.setColour (mono::muted);
-    g.drawText ("MIDI", (int) s.getX() + 286, (int) s.getY() + 6, 30, 12, juce::Justification::left);
-    g.setColour (note >= 0 ? mono::white : mono::silver);
-    g.drawText (noteStr, (int) s.getX() + 318, (int) s.getY() + 6, 36, 12, juce::Justification::left);
+    g.drawText (pitchLabel, (int) s.getX() + 332, (int) s.getY() + 6, 38, 12, juce::Justification::left);
+    g.setColour (pitchVal != "---" ? mono::white : mono::silver);
+    g.drawText (pitchVal, (int) s.getX() + 372, (int) s.getY() + 6, 86, 12, juce::Justification::left);
 
     // Right sample status
     const bool sampleMode = ((int) proc.apvts.getRawParameterValue ("type")->load() == 6);
@@ -479,7 +560,7 @@ void NoiseFollowEditor::drawScope (juce::Graphics& g)
         rightHud = "DROP AUDIO FILE ANYWHERE TO IMPORT";
 
     g.setColour (sampleMode && sName.isNotEmpty() ? mono::white : mono::muted);
-    g.drawText (rightHud, (int) s.getX() + 370, (int) s.getY() + 6, (int) s.getWidth() - 382, 12, juce::Justification::right);
+    g.drawText (rightHud, (int) s.getX() + 465, (int) s.getY() + 6, (int) s.getWidth() - 477, 12, juce::Justification::right);
 }
 
 void NoiseFollowEditor::drawDistortionCurve (juce::Graphics& g, juce::Rectangle<float> r)
@@ -487,7 +568,6 @@ void NoiseFollowEditor::drawDistortionCurve (juce::Graphics& g, juce::Rectangle<
     g.setColour (mono::well);
     g.fillRoundedRectangle (r, 6.f);
 
-    // Crosshair & linear reference
     g.setColour (mono::white.withAlpha (0.06f));
     g.drawVerticalLine ((int) r.getCentreX(), r.getY() + 6, r.getBottom() - 6);
     g.drawHorizontalLine ((int) r.getCentreY(), r.getX() + 6, r.getRight() - 6);
@@ -540,7 +620,6 @@ void NoiseFollowEditor::drawEqCurve (juce::Graphics& g, juce::Rectangle<float> r
         return juce::jmap (juce::jlimit (-18.f, 18.f, db), 18.f, -18.f, r.getY() + 10.f, r.getBottom() - 10.f);
     };
 
-    // Logarithmic frequency gridlines
     const double gridFreqs[] = { 50, 100, 200, 500, 1000, 2000, 5000, 10000 };
     g.setColour (mono::white.withAlpha (0.045f));
     for (double gf : gridFreqs)
@@ -552,7 +631,6 @@ void NoiseFollowEditor::drawEqCurve (juce::Graphics& g, juce::Rectangle<float> r
     g.drawHorizontalLine ((int) dbToY (12.f), r.getX(), r.getRight());
     g.drawHorizontalLine ((int) dbToY (-12.f), r.getX(), r.getRight());
 
-    // EQ Frequency Response Curve
     juce::Path eqLine, eqFill;
     const int pts = 180;
     const float yZero = dbToY (0.f);
@@ -582,11 +660,9 @@ void NoiseFollowEditor::drawEqCurve (juce::Graphics& g, juce::Rectangle<float> r
     g.setColour (mono::white);
     g.strokePath (eqLine, juce::PathStrokeType (1.9f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
-    // Band node dots
     auto drawNode = [&] (double f, float db) {
-        const float nx = freqToX (f);
-        const float ny = dbToY (db);
-        g.setColour (mono::bg);
+        const float nx = freqToX (f), ny = dbToY (db);
+        g.setColour (mono::bgBot);
         g.fillEllipse (nx - 4.5f, ny - 4.5f, 9.f, 9.f);
         g.setColour (mono::white);
         g.drawEllipse (nx - 4.5f, ny - 4.5f, 9.f, 9.f, 1.6f);
@@ -596,7 +672,6 @@ void NoiseFollowEditor::drawEqCurve (juce::Graphics& g, juce::Rectangle<float> r
     drawNode (proc.apvts.getRawParameterValue ("eqMidFreq")->load(), proc.apvts.getRawParameterValue ("eqMidGain")->load());
     drawNode (proc.apvts.getRawParameterValue ("eqHighFreq")->load(), proc.apvts.getRawParameterValue ("eqHighGain")->load());
 
-    // Subtle frequency axis labels
     g.setColour (mono::muted);
     g.setFont (juce::FontOptions (8.5f));
     g.drawText ("100", (int) freqToX (100) - 12, (int) r.getBottom() - 13, 24, 11, juce::Justification::centred);
@@ -616,7 +691,6 @@ void NoiseFollowEditor::drawStereoScope (juce::Graphics& g, juce::Rectangle<floa
     const auto c = scopeBox.getCentre();
     const float rad = juce::jmin (scopeBox.getWidth(), scopeBox.getHeight()) * 0.46f;
 
-    // Circular radar & L/R diagonals
     g.setColour (mono::white.withAlpha (0.06f));
     g.drawEllipse (c.x - rad, c.y - rad, rad * 2.f, rad * 2.f, 1.f);
     g.drawEllipse (c.x - rad * 0.5f, c.y - rad * 0.5f, rad, rad, 1.f);
@@ -629,7 +703,6 @@ void NoiseFollowEditor::drawStereoScope (juce::Graphics& g, juce::Rectangle<floa
     g.drawText ("R", (int) (c.x + rad - 8), (int) (c.y - rad), 12, 12, juce::Justification::centred);
     g.drawText ("M", (int) (c.x - 6),       (int) (c.y - rad - 10), 12, 12, juce::Justification::centred);
 
-    // Live vectorscope cloud
     const int N = NoiseFollowProcessor::gonioSize;
     for (int i = 0; i < N; ++i)
     {
@@ -639,11 +712,10 @@ void NoiseFollowEditor::drawStereoScope (juce::Graphics& g, juce::Rectangle<floa
         const float y = (rv + l) * 0.7071f;
         const float px = c.x + juce::jlimit (-1.f, 1.f, x) * rad;
         const float py = c.y - juce::jlimit (-1.f, 1.f, y) * rad;
-        g.setColour (mono::white.withAlpha (0.45f));
+        g.setColour (mono::white.withAlpha (0.48f));
         g.fillEllipse (px - 1.2f, py - 1.2f, 2.4f, 2.4f);
     }
 
-    // Correlation meter (-1 to +1)
     const float corr = juce::jlimit (-1.f, 1.f, proc.stereoCorrelation.load());
     auto bar = juce::Rectangle<float> (r.getX() + 26.f, r.getBottom() - 18.f, r.getWidth() - 52.f, 6.f);
     g.setColour (mono::track);
@@ -655,8 +727,8 @@ void NoiseFollowEditor::drawStereoScope (juce::Graphics& g, juce::Rectangle<floa
 
     g.setColour (mono::muted);
     g.setFont (juce::FontOptions (8.5f, juce::Font::bold));
-    g.drawText ("-1", (int) r.getX() + 6,       (int) bar.getY() - 3, 18, 12, juce::Justification::left);
-    g.drawText ("+1", (int) r.getRight() - 24,  (int) bar.getY() - 3, 18, 12, juce::Justification::right);
+    g.drawText ("-1", (int) r.getX() + 6,      (int) bar.getY() - 3, 18, 12, juce::Justification::left);
+    g.drawText ("+1", (int) r.getRight() - 24, (int) bar.getY() - 3, 18, 12, juce::Justification::right);
 
     g.setColour (mono::border);
     g.drawRoundedRectangle (r, 6.f, 1.f);
@@ -664,7 +736,10 @@ void NoiseFollowEditor::drawStereoScope (juce::Graphics& g, juce::Rectangle<floa
 
 void NoiseFollowEditor::paint (juce::Graphics& g)
 {
-    g.fillAll (mono::bg);
+    // Subtle anodized metallic studio chassis background
+    juce::ColourGradient bgGrad (mono::bgTop, 0.f, 0.f, mono::bgBot, 0.f, (float) getHeight(), false);
+    g.setGradientFill (bgGrad);
+    g.fillAll();
 
     // Header
     g.setColour (mono::white);
@@ -676,41 +751,47 @@ void NoiseFollowEditor::paint (juce::Graphics& g)
     g.fillRoundedRectangle (badge, 3.f);
     g.setColour (mono::border);
     g.drawRoundedRectangle (badge, 3.f, 1.f);
-    g.setColour (mono::silver);
+    g.setColour (mono::white);
     g.setFont (juce::FontOptions (9.5f, juce::Font::bold));
-    g.drawText ("V3", badge.toNearestInt(), juce::Justification::centred);
+    g.drawText ("V4", badge.toNearestInt(), juce::Justification::centred);
 
     g.setColour (mono::muted);
     g.setFont (juce::FontOptions (10.f));
-    g.drawText ("ENVELOPE-LOCKED NOISE & TEXTURE ENGINE", 18, 36, 320, 14, juce::Justification::left);
+    g.drawText ("ADAPTIVE NOISE & TEXTURE ENGINE", 18, 36, 300, 14, juce::Justification::left);
 
-    // Main live scope
+    // Main live visualizer
     drawScope (g);
     g.setColour (mono::border);
     g.drawRoundedRectangle (scopeArea.toFloat(), 8.f, 1.f);
 
     auto drawCard = [&] (juce::Rectangle<int> r, const char* title)
     {
-        g.setColour (mono::panel);
-        g.fillRoundedRectangle (r.toFloat(), 8.f);
+        auto rf = r.toFloat();
+        juce::ColourGradient cg (mono::panel.brighter (0.04f), rf.getX(), rf.getY(),
+                                 mono::panel.darker (0.14f), rf.getX(), rf.getBottom(), false);
+        g.setGradientFill (cg);
+        g.fillRoundedRectangle (rf, 8.f);
         g.setColour (mono::border);
-        g.drawRoundedRectangle (r.toFloat(), 8.f, 1.f);
+        g.drawRoundedRectangle (rf, 8.f, 1.f);
+        // Subtle machined top specular highlight
+        g.setColour (mono::white.withAlpha (0.06f));
+        g.drawHorizontalLine (r.getY() + 1, rf.getX() + 10.f, rf.getRight() - 10.f);
+
         g.setColour (mono::white);
-        g.setFont (juce::FontOptions (10.f, juce::Font::bold));
-        g.drawText (title, r.getX() + 12, r.getY() + 9, 200, 12, juce::Justification::left);
+        g.setFont (juce::FontOptions (9.8f, juce::Font::bold));
+        g.drawText (title, r.getX() + 12, r.getY() + 9, 220, 12, juce::Justification::left);
         g.setColour (mono::border.withAlpha (0.7f));
-        g.drawHorizontalLine (r.getY() + 26, (float) r.getX() + 12.f, (float) r.getRight() - 12.f);
+        g.drawHorizontalLine (r.getY() + 26, rf.getX() + 12.f, rf.getRight() - 12.f);
     };
 
-    // Always-visible OUTPUT card on right
-    drawCard ({ 702, 274, 140, 298 }, "OUTPUT");
+    // Pinned OUTPUT card
+    drawCard ({ 726, 282, 136, 300 }, "OUTPUT");
 
-    // Active tab content
     if (activeTab == 0)
     {
-        drawCard ({ 18,  312, 176, 260 }, "NOISE");
-        drawCard ({ 204, 312, 264, 260 }, "FOLLOWER");
-        drawCard ({ 478, 312, 214, 260 }, "FILTER");
+        drawCard ({ 18,  320, 166, 262 }, "NOISE");
+        drawCard ({ 194, 320, 310, 262 }, "FOLLOWER");
+        drawCard ({ 514, 320, 202, 262 }, "FILTER");
     }
     else if (activeTab == 1)
     {
@@ -731,9 +812,30 @@ void NoiseFollowEditor::paint (juce::Graphics& g)
 
 void NoiseFollowEditor::paintOverChildren (juce::Graphics& g)
 {
+    // Subtle active-module status LED dots on DISTORTION, EQ, and STEREO tabs
+    auto drawTabDot = [&] (int tabIdx, bool isActive)
+    {
+        if (! isActive || tabIdx >= tabButtons.size()) return;
+        auto b = tabButtons[tabIdx]->getBounds();
+        g.setColour (activeTab == tabIdx ? mono::bgBot : mono::white);
+        g.fillEllipse ((float) b.getRight() - 13.f, (float) b.getCentreY() - 2.5f, 5.f, 5.f);
+    };
+
+    const bool distOn = proc.apvts.getRawParameterValue ("distDrive")->load() > 0.5f;
+    const bool eqOn   = std::abs (proc.apvts.getRawParameterValue ("eqLowGain")->load()) > 0.1f
+                        || std::abs (proc.apvts.getRawParameterValue ("eqMidGain")->load()) > 0.1f
+                        || std::abs (proc.apvts.getRawParameterValue ("eqHighGain")->load()) > 0.1f
+                        || proc.apvts.getRawParameterValue ("hp")->load() > 25.f;
+    const bool stOn   = std::abs (proc.apvts.getRawParameterValue ("width")->load() - 100.f) > 1.f
+                        || proc.apvts.getRawParameterValue ("haas")->load() > 0.1f;
+
+    drawTabDot (1, distOn);
+    drawTabDot (2, eqOn);
+    drawTabDot (3, stOn);
+
     if (! isDraggingFile) return;
 
-    g.setColour (mono::bg.withAlpha (0.88f));
+    g.setColour (mono::bgBot.withAlpha (0.88f));
     g.fillAll();
 
     auto r = getLocalBounds().toFloat().reduced (28.f);
@@ -750,76 +852,80 @@ void NoiseFollowEditor::paintOverChildren (juce::Graphics& g)
 
 void NoiseFollowEditor::resized()
 {
-    // Header buttons
-    scButton.setBounds (842 - 96, 16, 96, 28);
-    importButton.setBounds (842 - 96 - 8 - 114, 16, 114, 28);
+    // Header buttons (right aligned)
+    scButton.setBounds         (862 - 92, 16, 92, 28);
+    importButton.setBounds     (862 - 92 - 8 - 108, 16, 108, 28);
+    audioPitchButton.setBounds (862 - 92 - 8 - 108 - 8 - 104, 16, 104, 28);
 
     // Top scope
-    scopeArea = { 18, 58, 824, 166 };
+    scopeArea = { 18, 58, 844, 174 };
 
     // 7 Noise type buttons
     const int nTypes = typeButtons.size();
     const int gap = 6;
-    const int bw = (824 - gap * (nTypes - 1)) / nTypes;
+    const int bw = (844 - gap * (nTypes - 1)) / nTypes;
     for (int i = 0; i < nTypes; ++i)
     {
         const int x = 18 + i * (bw + gap);
-        const int w = (i == nTypes - 1) ? (18 + 824 - x) : bw;
-        typeButtons[i]->setBounds (x, 234, w, 28);
+        const int w = (i == nTypes - 1) ? (18 + 844 - x) : bw;
+        typeButtons[i]->setBounds (x, 242, w, 28);
     }
 
-    // 4 Rack tabs (across x=18..692, width 674)
-    const int tw = (674 - 3 * 6) / 4;
+    // 4 Rack tabs (across x=18..716, width 698)
+    const int tw = (698 - 3 * 6) / 4;
     for (int i = 0; i < 4; ++i)
     {
         const int x = 18 + i * (tw + 6);
-        const int w = (i == 3) ? (692 - x) : tw;
-        tabButtons[i]->setBounds (x, 274, w, 30);
+        const int w = (i == 3) ? (716 - x) : tw;
+        tabButtons[i]->setBounds (x, 282, w, 30);
     }
 
-    rackArea = { 18, 312, 674, 260 };
+    rackArea = { 18, 320, 698, 262 };
 
-    auto place = [&] (int idx, int x, int y, int w = 78, int h = 84)
+    auto place = [&] (int idx, int x, int y, int w = 74, int h = 84)
     {
         knobs[(size_t) idx].l.setBounds (x, y, w, 13);
         knobs[(size_t) idx].s.setBounds (x, y + 13, w, h);
     };
 
     // Tab 0: MAIN
-    place (0, 26,  346); place (1, 108, 346);
-    place (2, 67,  456);
+    // Card 1: NOISE (18..184)
+    place (0, 25,  354); place (1, 103, 354);
+    place (2, 64,  464);
 
-    place (3, 212, 346); place (4, 297, 346); place (5, 382, 346);
-    place (6, 254, 456); place (7, 340, 456);
+    // Card 2: FOLLOWER (194..504) -> 4 top (Attack, Release, Sens, Gate) + 3 bottom (Glue, Det HP, Follow)
+    place (3, 201, 354); place (4, 276, 354); place (5, 351, 354); place (6, 426, 354);
+    place (7, 232, 464); place (8, 312, 464); place (9, 392, 464);
 
-    place (8, 496, 346); place (9, 596, 346);
-    place (10, 496, 456); place (11, 596, 456);
+    // Card 3: FILTER (514..716) -> 2x2 (Cutoff, Flt Follow / Brightness, Reso)
+    place (10, 528, 354, 82, 84); place (11, 620, 354, 82, 84);
+    place (12, 528, 464, 82, 84); place (13, 620, 464, 82, 84);
 
     // Tab 1: DISTORTION
-    distVisArea = { 32, 350, 240, 206 };
+    distVisArea = { 32, 358, 248, 208 };
     const int nDist = distButtons.size();
-    const int dw = (386 - (nDist - 1) * 6) / nDist;
+    const int dw = (402 - (nDist - 1) * 6) / nDist;
     for (int i = 0; i < nDist; ++i)
-        distButtons[i]->setBounds (290 + i * (dw + 6), 354, dw, 28);
-    place (12, 316, 412, 96, 96);
-    place (13, 434, 412, 96, 96);
-    place (14, 552, 412, 96, 96);
+        distButtons[i]->setBounds (298 + i * (dw + 6), 362, dw, 28);
+    place (14, 324, 420, 96, 96);
+    place (15, 446, 420, 96, 96);
+    place (16, 568, 420, 96, 96);
 
     // Tab 2: EQ
-    eqVisArea = { 30, 346, 650, 110 };
+    eqVisArea = { 30, 354, 674, 112 };
     for (int i = 0; i < 8; ++i)
-        place (15 + i, 32 + i * 81, 466, 78, 82);
+        place (17 + i, 33 + i * 84, 474, 80, 82);
 
     // Tab 3: STEREO
-    stereoVisArea = { 32, 350, 210, 208 };
-    place (23, 276, 350, 96, 86);
-    place (24, 412, 350, 96, 86);
-    place (25, 548, 350, 96, 86);
-    place (26, 344, 460, 96, 86);
-    place (27, 480, 460, 96, 86);
+    stereoVisArea = { 32, 358, 214, 208 };
+    place (25, 284, 358, 96, 86);
+    place (26, 424, 358, 96, 86);
+    place (27, 564, 358, 96, 86);
+    place (28, 354, 468, 96, 86);
+    place (29, 494, 468, 96, 86);
 
-    // Pinned OUTPUT card (x=702..842)
-    place (28, 724, 314, 96, 88);
-    place (29, 724, 422, 96, 88);
-    soloButton.setBounds (716, 532, 112, 26);
+    // Pinned OUTPUT card (x=726..862)
+    place (30, 746, 322, 96, 88);
+    place (31, 746, 430, 96, 88);
+    soloButton.setBounds (738, 542, 112, 26);
 }

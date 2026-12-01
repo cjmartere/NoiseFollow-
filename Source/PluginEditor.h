@@ -1,10 +1,10 @@
 #pragma once
 #include "PluginProcessor.h"
 
-class MonoStudioLook : public juce::LookAndFeel_V4
+class MonoHardwareLook : public juce::LookAndFeel_V4
 {
 public:
-    MonoStudioLook();
+    MonoHardwareLook();
     void drawRotarySlider (juce::Graphics&, int x, int y, int w, int h, float pos, float a0, float a1, juce::Slider&) override;
     void drawButtonBackground (juce::Graphics&, juce::Button&, const juce::Colour&, bool, bool) override;
     juce::Font getTextButtonFont (juce::TextButton&, int) override;
@@ -39,25 +39,26 @@ private:
     void drawStereoScope (juce::Graphics& g, juce::Rectangle<float> r);
 
     NoiseFollowProcessor& proc;
-    MonoStudioLook look;
+    MonoHardwareLook look;
 
     struct Knob
     {
         juce::Slider s;
         juce::Label l;
         std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> a;
-        int tab = -1; // -1 = always visible
+        int tab = -1;
     };
 
-    std::array<Knob, 30> knobs;
+    std::array<Knob, 32> knobs;
     juce::OwnedArray<juce::TextButton> typeButtons;
     juce::OwnedArray<juce::TextButton> tabButtons;
     juce::OwnedArray<juce::TextButton> distButtons;
 
-    juce::TextButton importButton { "IMPORT AUDIO" };
-    juce::TextButton scButton     { "SIDECHAIN" };
-    juce::TextButton soloButton   { "SOLO NOISE" };
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> scAtt, soloAtt;
+    juce::TextButton audioPitchButton { "AUDIO PITCH" };
+    juce::TextButton importButton     { "IMPORT AUDIO" };
+    juce::TextButton scButton         { "SIDECHAIN" };
+    juce::TextButton soloButton       { "SOLO NOISE" };
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> audioPitchAtt, scAtt, soloAtt;
     std::unique_ptr<juce::FileChooser> fileChooser;
 
     juce::Rectangle<int> scopeArea;

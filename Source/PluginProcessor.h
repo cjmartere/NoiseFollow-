@@ -34,7 +34,6 @@ public:
     juce::String getLoadedSampleName() const;
     bool hasLoadedSample() const;
 
-    // Shared DSP math for UI visualizers
     static float shapeDistortion (float x, int mode, float drive01);
     float getEqMagnitudeDb (double freqHz) const;
 
@@ -44,13 +43,15 @@ public:
     // Live UI telemetry
     static constexpr int scopeSize = 256;
     static constexpr int gonioSize = 128;
-    std::array<std::atomic<float>, scopeSize> envScope {}, noiseScope {};
+    std::array<std::atomic<float>, scopeSize> envScope {}, noiseScope {}, inScope {};
     std::array<std::atomic<float>, gonioSize> gonioL {}, gonioR {};
     std::atomic<int> scopeWrite { 0 };
     std::atomic<int> gonioWrite { 0 };
     std::atomic<float> currentEnv { 0.f };
+    std::atomic<float> currentBright { 0.f };
     std::atomic<float> currentCutoff { 8000.f };
     std::atomic<float> stereoCorrelation { 1.f };
+    std::atomic<float> detectedPitchHz { 0.f };
     std::atomic<int> activeMidiNote { -1 };
 
 private:
@@ -65,6 +66,7 @@ private:
     float nextBuiltInNoise (int type, int ch, float toneNorm);
     float sampleCustom (const SampleData& sd, int ch, double pos) const;
     void updateEqCoefficients (double sr);
+    void runPitchDetector();
 
     juce::AudioFormatManager formatManager;
     mutable juce::SpinLock sampleLock;
@@ -75,7 +77,22 @@ private:
     juce::Random rng;
     double sampleRate = 44100.0;
     float env = 0.f;
+    float brightEnv = 0.f;
+    float detHpState = 0.f;
+    float detHpPrev = 0.f;
+    float brightLpState = 0.f;
+
+    // MIDI & Audio Pitch Tracking
     int lastMidiNote = 60;
+    float midiBendSt = 0.f;
+    float smoothedAudioSemitones = 0.f;
+    float targetAudioSemitones = 0.f;
+    float pitchLpState = 0.f;
+    static constexpr int pitchBufSize = 1024;
+    std::array<float, pitchBufSize> pitchRing {};
+    std::array<float, pitchBufSize> pitchWork {};
+    int pitchWriteIdx = 0;
+    int pitchHopCount = 0;
 
     // Pitchable noise phase state
     std::array<double, 2> noisePhase {};
@@ -84,7 +101,7 @@ private:
     std::array<float, 2> brown {}, held {}, tiltState {};
     std::array<int, 2> holdCount {};
 
-    // Distortion bitcrush & tone filter
+    // Distortion
     std::array<float, 2> crushHeld {};
     std::array<int, 2> crushCounter {};
     juce::dsp::StateVariableTPTFilter<float> distToneFilter;
@@ -92,12 +109,12 @@ private:
     // Main envelope filter
     juce::dsp::StateVariableTPTFilter<float> mainFilter;
 
-    // 4-Band Parametric EQ (per channel)
+    // 4-Band Parametric EQ
     std::array<juce::dsp::IIR::Filter<float>, 2> eqHp, eqLow, eqMid, eqHigh;
     juce::dsp::IIR::Coefficients<float>::Ptr coeffHp, coeffLow, coeffMid, coeffHigh;
     mutable juce::SpinLock eqLock;
 
-    // Stereo Haas delay & bass-mono crossover
+    // Stereo Width Engine
     juce::dsp::DelayLine<float, juce::dsp::DelayLineInterpolationTypes::Linear> haasDelay { 4800 };
     std::array<float, 2> monoLpState {};
     float corrNum = 0.f, corrDenL = 1e-6f, corrDenR = 1e-6f;
@@ -106,4 +123,5 @@ private:
     int gonioDecim = 0;
     float scopeEnvAcc = 0.f;
     float scopeNoiseAcc = 0.f;
+    float scopeInAcc = 0.f;
 };

@@ -13,24 +13,27 @@ juce::AudioProcessorValueTreeState::ParameterLayout NoiseFollowProcessor::create
         juce::StringArray { "White", "Pink", "Brown", "Crackle", "Digital", "Vinyl", "Sample" }, 0));
     p.push_back (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID{"source", 1}, "Follow Source",
         juce::StringArray { "Main Input", "Sidechain" }, 0));
+    p.push_back (std::make_unique<juce::AudioParameterBool> (juce::ParameterID{"audioPitch", 1}, "Audio Pitch", true));
     p.push_back (std::make_unique<juce::AudioParameterBool> (juce::ParameterID{"solo", 1}, "Solo Noise", false));
 
     p.push_back (std::make_unique<P> (juce::ParameterID{"pitch", 1},    "Pitch",         R (-24.f, 24.f, 0.1f), 0.f));
-    p.push_back (std::make_unique<P> (juce::ParameterID{"keytrack", 1}, "Key Track",     R (0.f, 100.f, 0.1f), 0.f));
+    p.push_back (std::make_unique<P> (juce::ParameterID{"keytrack", 1}, "Pitch Track",   R (0.f, 100.f, 0.1f), 40.f));
     p.push_back (std::make_unique<P> (juce::ParameterID{"color", 1},    "Tone",          R (-100.f, 100.f, 0.1f), 0.f));
 
-    // Envelope Follower
-    p.push_back (std::make_unique<P> (juce::ParameterID{"attack", 1},   "Attack",        R (0.1f, 200.f, 0.f, 0.4f), 3.f));
-    p.push_back (std::make_unique<P> (juce::ParameterID{"release", 1},  "Release",       R (5.f, 1000.f, 0.f, 0.4f), 80.f));
+    // Hyper-Tight Envelope Follower
+    p.push_back (std::make_unique<P> (juce::ParameterID{"attack", 1},   "Attack",        R (0.0f, 200.f, 0.f, 0.4f), 0.5f));
+    p.push_back (std::make_unique<P> (juce::ParameterID{"release", 1},  "Release",       R (5.f, 1000.f, 0.f, 0.4f), 55.f));
     p.push_back (std::make_unique<P> (juce::ParameterID{"sens", 1},     "Sensitivity",   R (-24.f, 24.f, 0.1f), 6.f));
     p.push_back (std::make_unique<P> (juce::ParameterID{"gate", 1},     "Gate",          R (-80.f, -10.f, 0.1f), -60.f));
+    p.push_back (std::make_unique<P> (juce::ParameterID{"glue", 1},     "Audio Glue",    R (0.f, 100.f, 0.1f), 25.f));
+    p.push_back (std::make_unique<P> (juce::ParameterID{"detHp", 1},    "Detector HP",   R (20.f, 2000.f, 0.f, 0.3f), 80.f));
     p.push_back (std::make_unique<P> (juce::ParameterID{"depth", 1},    "Follow",        R (0.f, 100.f, 0.1f), 100.f));
 
-    // Envelope Filter
+    // Adaptive Filter
     p.push_back (std::make_unique<P> (juce::ParameterID{"cutoff", 1},   "Cutoff",        R (40.f, 20000.f, 0.f, 0.25f), 8000.f));
-    p.push_back (std::make_unique<P> (juce::ParameterID{"track", 1},    "Filter Follow", R (-100.f, 100.f, 0.1f), 50.f));
+    p.push_back (std::make_unique<P> (juce::ParameterID{"track", 1},    "Filter Follow", R (-100.f, 100.f, 0.1f), 55.f));
+    p.push_back (std::make_unique<P> (juce::ParameterID{"bright", 1},   "Brightness",    R (0.f, 100.f, 0.1f), 45.f));
     p.push_back (std::make_unique<P> (juce::ParameterID{"reso", 1},     "Resonance",     R (0.5f, 8.f, 0.f, 0.5f), 0.9f));
-    p.push_back (std::make_unique<P> (juce::ParameterID{"keyflt", 1},   "Key to Filter", R (0.f, 100.f, 0.1f), 0.f));
 
     // Distortion
     p.push_back (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID{"distMode", 1}, "Distortion Mode",
@@ -73,6 +76,7 @@ NoiseFollowProcessor::NoiseFollowProcessor()
     formatManager.registerBasicFormats();
     for (auto& a : envScope) a = 0.f;
     for (auto& a : noiseScope) a = 0.f;
+    for (auto& a : inScope) a = 0.f;
     for (auto& a : gonioL) a = 0.f;
     for (auto& a : gonioR) a = 0.f;
     updateEqCoefficients (44100.0);
@@ -112,6 +116,16 @@ void NoiseFollowProcessor::prepareToPlay (double sr, int block)
     updateEqCoefficients (sr);
 
     env = 0.f;
+    brightEnv = 0.f;
+    detHpState = 0.f;
+    detHpPrev = 0.f;
+    brightLpState = 0.f;
+    pitchLpState = 0.f;
+    pitchRing = {};
+    pitchWriteIdx = 0;
+    pitchHopCount = 0;
+    smoothedAudioSemitones = 0.f;
+    targetAudioSemitones = 0.f;
     tiltState = {};
     crushHeld = {};
     crushCounter = {};
@@ -122,6 +136,86 @@ void NoiseFollowProcessor::prepareToPlay (double sr, int block)
     corrNum = 0.f;
     corrDenL = 1e-6f;
     corrDenR = 1e-6f;
+}
+
+void NoiseFollowProcessor::runPitchDetector()
+{
+    // Unwrap ring buffer into contiguous work buffer
+    for (int i = 0; i < pitchBufSize; ++i)
+        pitchWork[(size_t) i] = pitchRing[(size_t) ((pitchWriteIdx + i) % pitchBufSize)];
+
+    // Check RMS energy so silence does not cause random jumps
+    float energy = 0.f;
+    for (int i = 0; i < pitchBufSize; ++i)
+        energy += pitchWork[(size_t) i] * pitchWork[(size_t) i];
+    if (energy / (float) pitchBufSize < 1e-5f)
+    {
+        detectedPitchHz = 0.f;
+        return;
+    }
+
+    // Fast YIN difference function over 32 Hz .. 650 Hz (downsampled by 2 for low CPU)
+    const int halfN = pitchBufSize / 2;
+    const int minLag = std::max (8, (int) (sampleRate / 650.0));
+    const int maxLag = std::min (halfN - 2, (int) (sampleRate / 32.0));
+    if (maxLag <= minLag + 2) return;
+
+    float runningSum = 0.f;
+    int bestLag = -1;
+    float bestCmnd = 1.f;
+    float cmndPrev = 1.f, cmndBest = 1.f, cmndNext = 1.f;
+
+    std::array<float, pitchBufSize / 2> cmnd {};
+    cmnd[0] = 1.f;
+
+    for (int tau = 1; tau <= maxLag; ++tau)
+    {
+        float diff = 0.f;
+        for (int j = 0; j < halfN; j += 2)
+        {
+            const float d = pitchWork[(size_t) j] - pitchWork[(size_t) (j + tau)];
+            diff += d * d;
+        }
+        runningSum += diff;
+        cmnd[(size_t) tau] = (runningSum > 1e-9f) ? (diff * (float) tau / runningSum) : 1.f;
+    }
+
+    // Find first dip below 0.22 threshold, or global minimum below 0.35
+    for (int tau = minLag; tau < maxLag; ++tau)
+    {
+        if (cmnd[(size_t) tau] < 0.22f)
+        {
+            while (tau + 1 < maxLag && cmnd[(size_t) (tau + 1)] < cmnd[(size_t) tau])
+                ++tau;
+            bestLag = tau;
+            bestCmnd = cmnd[(size_t) tau];
+            break;
+        }
+        if (cmnd[(size_t) tau] < bestCmnd)
+        {
+            bestCmnd = cmnd[(size_t) tau];
+            bestLag = tau;
+        }
+    }
+
+    if (bestLag > minLag && bestLag < maxLag - 1 && bestCmnd < 0.38f)
+    {
+        cmndPrev = cmnd[(size_t) (bestLag - 1)];
+        cmndBest = cmnd[(size_t) bestLag];
+        cmndNext = cmnd[(size_t) (bestLag + 1)];
+        const float denom = 2.f * (cmndPrev - 2.f * cmndBest + cmndNext);
+        const float shift = (std::abs (denom) > 1e-6f) ? juce::jlimit (-0.5f, 0.5f, (cmndPrev - cmndNext) / denom) : 0.f;
+        const float exactLag = (float) bestLag + shift;
+        const float hz = (float) (sampleRate / (double) exactLag);
+
+        if (hz >= 30.f && hz <= 680.f)
+        {
+            detectedPitchHz = hz;
+            // Reference around F2 (87.31 Hz, classic bass center) so typical bass notes sit near 0 st
+            const float st = 12.f * std::log2 (hz / 87.307f);
+            targetAudioSemitones = juce::jlimit (-24.f, 24.f, st);
+        }
+    }
 }
 
 void NoiseFollowProcessor::updateEqCoefficients (double sr)
@@ -143,10 +237,7 @@ void NoiseFollowProcessor::updateEqCoefficients (double sr)
 
     {
         const juce::SpinLock::ScopedLockType lk (eqLock);
-        coeffHp = cHp;
-        coeffLow = cLow;
-        coeffMid = cMid;
-        coeffHigh = cHigh;
+        coeffHp = cHp; coeffLow = cLow; coeffMid = cMid; coeffHigh = cHigh;
     }
 
     for (int c = 0; c < 2; ++c)
@@ -180,20 +271,17 @@ float NoiseFollowProcessor::shapeDistortion (float x, int mode, float drive01)
     const float g = 1.f + drive01 * 11.f;
     switch (mode)
     {
-        case 1: // Hard clip
-            return juce::jlimit (-1.f, 1.f, x * g) * (1.f / (1.f + drive01 * 0.25f));
-        case 2: // Wavefold
-            return std::sin (x * g * 1.45f);
-        case 3: { // Bit quantize (for waveshaper preview; SR crush also runs in processBlock)
+        case 1: return juce::jlimit (-1.f, 1.f, x * g) * (1.f / (1.f + drive01 * 0.25f));
+        case 2: return std::sin (x * g * 1.45f);
+        case 3: {
             const float steps = std::pow (2.f, juce::jmap (drive01, 0.f, 1.f, 12.f, 2.5f));
             return juce::jlimit (-1.f, 1.f, std::round (x * (1.f + drive01 * 2.f) * steps) / steps);
         }
-        case 4: { // Rectify / octave fuzz
+        case 4: {
             const float d = std::tanh (x * g);
             return juce::jmap (drive01, 0.f, 1.f, d, (std::abs (d) * 1.6f - 0.55f));
         }
-        default: // Soft tanh saturation
-            return std::tanh (x * g) / std::tanh (g);
+        default: return std::tanh (x * g) / std::tanh (g);
     }
 }
 
@@ -223,8 +311,7 @@ bool NoiseFollowProcessor::loadSampleFromFile (const juce::File& file)
         data->buffer.copyFrom (c, 0, temp, sc, 0, numSamples);
         peak = std::max (peak, data->buffer.getMagnitude (c, 0, numSamples));
     }
-    if (peak > 0.0001f)
-        data->buffer.applyGain (0.85f / peak);
+    if (peak > 0.0001f) data->buffer.applyGain (0.85f / peak);
 
     const int xfade = std::min (256, numSamples / 8);
     if (xfade > 8)
@@ -329,21 +416,16 @@ float NoiseFollowProcessor::nextBuiltInNoise (int type, int ch, float toneNorm)
             out = b[0] * 2.f + (rng.nextFloat() < popProb ? w * 2.2f : 0.f);
             break;
         }
-        default: // White
-            out = w * 0.55f;
-            break;
+        default: out = w * 0.55f; break;
     }
 
     if (std::abs (toneNorm) > 0.01f)
     {
         auto& st = tiltState[(size_t) ch];
         st = st + 0.15f * (out - st);
-        if (toneNorm < 0.f)
-            out = juce::jmap (-toneNorm, 0.f, 1.f, out, st * 1.4f);
-        else
-            out = juce::jmap (toneNorm, 0.f, 1.f, out, (out - st) * 1.5f);
+        out = (toneNorm < 0.f) ? juce::jmap (-toneNorm, 0.f, 1.f, out, st * 1.4f)
+                               : juce::jmap (toneNorm, 0.f, 1.f, out, (out - st) * 1.5f);
     }
-
     return out;
 }
 
@@ -351,7 +433,6 @@ void NoiseFollowProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
 {
     juce::ScopedNoDenormals nd;
 
-    // Track incoming MIDI notes for Key Tracking
     for (const auto meta : midi)
     {
         const auto msg = meta.getMessage();
@@ -359,6 +440,10 @@ void NoiseFollowProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
         {
             lastMidiNote = msg.getNoteNumber();
             activeMidiNote = lastMidiNote;
+        }
+        else if (msg.isPitchWheel())
+        {
+            midiBendSt = ((float) msg.getPitchWheelValue() - 8192.f) / 8192.f * 12.f;
         }
     }
 
@@ -375,21 +460,25 @@ void NoiseFollowProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
                        && getBusBuffer (buffer, true, 1).getNumChannels() > 0;
     auto sc = useSC ? getBusBuffer (buffer, true, 1) : main;
 
-    const int type        = (int) apvts.getRawParameterValue ("type")->load();
-    const bool soloNoise  = apvts.getRawParameterValue ("solo")->load() > 0.5f;
-    const float pitchSt   = apvts.getRawParameterValue ("pitch")->load();
-    const float keyTrk    = apvts.getRawParameterValue ("keytrack")->load() * 0.01f;
-    const float toneNorm  = apvts.getRawParameterValue ("color")->load() * 0.01f;
+    const int type         = (int) apvts.getRawParameterValue ("type")->load();
+    const bool useAudPitch = apvts.getRawParameterValue ("audioPitch")->load() > 0.5f;
+    const bool soloNoise   = apvts.getRawParameterValue ("solo")->load() > 0.5f;
+    const float pitchSt    = apvts.getRawParameterValue ("pitch")->load();
+    const float pitchTrk   = apvts.getRawParameterValue ("keytrack")->load() * 0.01f;
+    const float toneNorm   = apvts.getRawParameterValue ("color")->load() * 0.01f;
 
-    const float atk   = std::exp (-1.f / (0.001f * apvts.getRawParameterValue ("attack")->load()  * (float) sampleRate));
+    const float atkMs = apvts.getRawParameterValue ("attack")->load();
+    const float atk   = atkMs <= 0.02f ? 0.f : std::exp (-1.f / (0.001f * atkMs * (float) sampleRate));
     const float rel   = std::exp (-1.f / (0.001f * apvts.getRawParameterValue ("release")->load() * (float) sampleRate));
     const float sens  = juce::Decibels::decibelsToGain (apvts.getRawParameterValue ("sens")->load());
     const float gate  = juce::Decibels::decibelsToGain (apvts.getRawParameterValue ("gate")->load());
+    const float glue  = apvts.getRawParameterValue ("glue")->load() * 0.01f;
+    const float detHp = apvts.getRawParameterValue ("detHp")->load();
     const float foll  = apvts.getRawParameterValue ("depth")->load() * 0.01f;
 
     const float cut    = apvts.getRawParameterValue ("cutoff")->load();
     const float trk    = apvts.getRawParameterValue ("track")->load() * 0.01f;
-    const float keyFlt = apvts.getRawParameterValue ("keyflt")->load() * 0.01f;
+    const float bright = apvts.getRawParameterValue ("bright")->load() * 0.01f;
     mainFilter.setResonance (apvts.getRawParameterValue ("reso")->load());
 
     const int distMode  = (int) apvts.getRawParameterValue ("distMode")->load();
@@ -397,61 +486,106 @@ void NoiseFollowProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
     const float distMix = apvts.getRawParameterValue ("distMix")->load() * 0.01f;
     distToneFilter.setCutoffFrequency (apvts.getRawParameterValue ("distTone")->load());
 
-    const float width   = apvts.getRawParameterValue ("width")->load() * 0.01f;  // 0..2.0
+    const float width   = apvts.getRawParameterValue ("width")->load() * 0.01f;
     const float haasMs  = apvts.getRawParameterValue ("haas")->load();
     const float monoHz  = apvts.getRawParameterValue ("monoBass")->load();
-    const float spread  = apvts.getRawParameterValue ("spread")->load() * 0.01f; // 0..1.0
-    const float pan     = apvts.getRawParameterValue ("pan")->load() * 0.01f;    // -1..1
+    const float spread  = apvts.getRawParameterValue ("spread")->load() * 0.01f;
+    const float pan     = apvts.getRawParameterValue ("pan")->load() * 0.01f;
 
     const float nGain = juce::Decibels::decibelsToGain (apvts.getRawParameterValue ("noise")->load(), -59.9f);
     const float dGain = soloNoise ? 0.f : juce::Decibels::decibelsToGain (apvts.getRawParameterValue ("dry")->load(), -59.9f);
-
-    // Pitch + MIDI Key Tracking math (C3 = MIDI 60 reference)
-    const float midiDelta = (float) (lastMidiNote - 60);
-    const float totalPitchSt = pitchSt + midiDelta * keyTrk;
-    const double pitchRatioL = std::pow (2.0, (double) totalPitchSt / 12.0);
-    const double pitchRatioR = pitchRatioL * (1.0 + (double) spread * 0.045);
-
-    const float filterKeyMult = std::pow (2.f, (midiDelta * keyFlt) / 12.f);
 
     std::shared_ptr<const SampleData> localSample;
     if (type == 6)
     {
         const juce::SpinLock::ScopedTryLockType tryLock (sampleLock);
-        if (tryLock.isLocked())
-            localSample = activeSample;
+        if (tryLock.isLocked()) localSample = activeSample;
     }
 
     const double srScale = localSample ? (localSample->sampleRate / sampleRate) : 1.0;
     const int bitSrHold = 1 + (int) (distDrv * distDrv * 24.f);
     const float haasSamples = (float) (haasMs * 0.001 * sampleRate);
     const float monoAlpha = 1.f - std::exp (-2.f * juce::MathConstants<float>::pi * monoHz / (float) sampleRate);
+    const float detHpAlpha = std::exp (-2.f * juce::MathConstants<float>::pi * detHp / (float) sampleRate);
+    const float brightAlpha = 1.f - std::exp (-2.f * juce::MathConstants<float>::pi * 900.f / (float) sampleRate);
+    const float pitchLpAlpha = 1.f - std::exp (-2.f * juce::MathConstants<float>::pi * 550.f / (float) sampleRate);
+    const float pitchSlew = 1.f - std::exp (-1.f / (0.006f * (float) sampleRate));
+    const float brightRel = std::exp (-1.f / (0.025f * (float) sampleRate));
+
     const float panAngle = (pan + 1.f) * 0.25f * juce::MathConstants<float>::pi;
     const float panL = std::cos (panAngle) * 1.41421356f;
     const float panR = std::sin (panAngle) * 1.41421356f;
 
     float lastModCut = cut;
+    const float midiDeltaSt = ((float) (lastMidiNote - 60)) + midiBendSt;
 
     for (int i = 0; i < n; ++i)
     {
-        // 1. Envelope Follower
-        float in = 0.f;
-        for (int c = 0; c < sc.getNumChannels(); ++c)
-            in = std::max (in, std::abs (sc.getSample (c, i)));
-        in *= sens;
-        if (in < gate) in = 0.f;
+        // Mono detector sample from sidechain or main input
+        float rawMono = 0.f;
+        const int scCh = sc.getNumChannels();
+        for (int c = 0; c < scCh; ++c) rawMono += sc.getSample (c, i);
+        if (scCh > 1) rawMono *= 0.5f;
 
-        env = (in > env ? atk : rel) * (env - in) + in;
-        const float e = juce::jlimit (0.f, 1.5f, env);
-        const float amp = (1.f - foll) + foll * e;
-
-        if ((i & 15) == 0)
+        // Feed real-time Audio Pitch Detector (low-passed < 550 Hz for clean fundamental)
+        pitchLpState += pitchLpAlpha * (rawMono - pitchLpState);
+        pitchRing[(size_t) pitchWriteIdx] = pitchLpState;
+        pitchWriteIdx = (pitchWriteIdx + 1) % pitchBufSize;
+        if (++pitchHopCount >= 256)
         {
-            lastModCut = juce::jlimit (30.f, 20000.f, cut * filterKeyMult * std::pow (2.f, trk * 5.5f * (e - 0.35f)));
+            pitchHopCount = 0;
+            runPitchDetector();
+        }
+        smoothedAudioSemitones += pitchSlew * (targetAudioSemitones - smoothedAudioSemitones);
+
+        // Detector High-Pass (ignores flat sub if detHp > 20 Hz)
+        float detSig = rawMono;
+        if (detHp > 21.f)
+        {
+            detHpState = detHpAlpha * (detHpState + rawMono - detHpPrev);
+            detHpPrev = rawMono;
+            detSig = detHpState;
+        }
+        else
+        {
+            detHpPrev = rawMono;
+            detHpState = rawMono;
+        }
+
+        // Brightness / high-band energy tracker (> 900 Hz)
+        brightLpState += brightAlpha * (rawMono - brightLpState);
+        const float hiBand = std::abs (rawMono - brightLpState) * sens * 2.2f;
+        brightEnv = (hiBand > brightEnv ? 0.35f : brightRel) * (brightEnv - hiBand) + hiBand;
+        const float bNorm = juce::jlimit (0.f, 1.2f, brightEnv);
+
+        // Envelope Follower (zero-latency attack when atk == 0)
+        float inMag = std::abs (detSig) * sens;
+        if (inMag < gate) inMag = 0.f;
+        env = (inMag > env ? atk : rel) * (env - inMag) + inMag;
+        const float e = juce::jlimit (0.f, 1.5f, env);
+
+        // Combine standard envelope + brightness boost + audio-rate glue
+        const float instWave = juce::jlimit (0.f, 2.f, std::abs (detSig * sens));
+        const float tightEnv = juce::jlimit (0.f, 1.8f, e * (1.f - glue) + (0.65f * instWave + 0.35f * e) * glue);
+        const float brightBoost = 1.f + bright * 0.65f * (bNorm - 0.35f);
+        const float amp = ((1.f - foll) + foll * tightEnv) * juce::jlimit (0.25f, 2.0f, brightBoost);
+
+        // Active Pitch Offset (Audio Pitch Bend OR MIDI + Pitch Wheel)
+        const float activePitchDelta = useAudPitch ? smoothedAudioSemitones : midiDeltaSt;
+        const float totalPitchSt = pitchSt + activePitchDelta * pitchTrk;
+        const double pitchRatioL = std::pow (2.0, (double) totalPitchSt / 12.0);
+        const double pitchRatioR = pitchRatioL * (1.0 + (double) spread * 0.045);
+
+        // Update Filter Cutoff at control rate (tracks Envelope + Brightness + Pitch Bend)
+        if ((i & 7) == 0)
+        {
+            const float pitchFltMult = std::pow (2.f, (activePitchDelta * pitchTrk * 0.5f) / 12.f);
+            const float envOct = trk * 5.0f * (e - 0.35f) + bright * 3.8f * (bNorm - 0.25f);
+            lastModCut = juce::jlimit (30.f, 20000.f, cut * pitchFltMult * std::pow (2.f, envOct));
             mainFilter.setCutoffFrequency (lastModCut);
         }
 
-        // 2. Pitchable Noise / Sample Generator
+        // Pitchable Noise / Sample Generator
         float nzL = 0.f, nzR = 0.f;
         if (type == 6 && localSample != nullptr && localSample->buffer.getNumSamples() > 1)
         {
@@ -488,7 +622,16 @@ void NoiseFollowProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
             nzR = juce::jmap (spread, 0.f, 1.f, rawL, rawR);
         }
 
-        // 3. Envelope Filter + Distortion + 4-Band EQ (per channel)
+        // Subtle audio-rate ring-mod fusion when Glue is pushed high
+        if (glue > 0.15f)
+        {
+            const float rmMix = (glue - 0.15f) * 0.45f;
+            const float carrier = juce::jlimit (-1.5f, 1.5f, detSig * sens * 1.4f);
+            nzL = nzL * (1.f - rmMix) + (nzL * carrier) * rmMix;
+            nzR = nzR * (1.f - rmMix) + (nzR * carrier) * rmMix;
+        }
+
+        // Filter + Distortion + 4-Band EQ
         float procCh[2] = { nzL, nzR };
         for (int c = 0; c < 2; ++c)
         {
@@ -497,7 +640,7 @@ void NoiseFollowProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
             if (distDrv > 0.005f && distMix > 0.005f)
             {
                 float d = s;
-                if (distMode == 3) // Bit + sample-rate reduction
+                if (distMode == 3)
                 {
                     if (++crushCounter[(size_t) c] >= bitSrHold)
                     {
@@ -514,32 +657,25 @@ void NoiseFollowProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
                 s = s * (1.f - distMix) + d * distMix;
             }
 
-            // 4-Band Parametric EQ
             s = eqHp[(size_t) c].processSample (s);
             s = eqLow[(size_t) c].processSample (s);
             s = eqMid[(size_t) c].processSample (s);
             s = eqHigh[(size_t) c].processSample (s);
-
             procCh[c] = s;
         }
 
-        // 4. Stereo Width Engine (Haas -> Mid/Side Width -> Bass Mono Crossover -> Pan)
+        // Stereo Width Engine
         float stL = procCh[0];
         float stR = procCh[1];
 
         haasDelay.pushSample (0, stR);
-        if (haasMs > 0.05f)
-            stR = haasDelay.popSample (0, haasSamples);
-        else
-            haasDelay.popSample (0, 0.f);
+        stR = (haasMs > 0.05f) ? haasDelay.popSample (0, haasSamples) : haasDelay.popSample (0, 0.f);
 
-        // Mid / Side width (0% mono -> 100% normal -> 200% extra wide)
         const float mid  = 0.5f * (stL + stR);
         const float side = 0.5f * (stL - stR) * width;
         stL = mid + side;
         stR = mid - side;
 
-        // Bass Mono crossover: collapse frequencies below monoHz to mono
         if (monoHz > 21.f)
         {
             monoLpState[0] += monoAlpha * (stL - monoLpState[0]);
@@ -549,11 +685,9 @@ void NoiseFollowProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
             stR = lowMono + (stR - monoLpState[1]);
         }
 
-        // Pan + Envelope Amp + Noise Output Gain
         stL *= panL * amp * nGain;
         stR *= panR * amp * nGain;
 
-        // Mix with Dry
         if (nch >= 2)
         {
             out.setSample (0, i, main.getSample (0, i) * dGain + stL);
@@ -564,10 +698,11 @@ void NoiseFollowProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
             out.setSample (0, i, main.getSample (0, i) * dGain + 0.5f * (stL + stR));
         }
 
-        // 5. Telemetry (Scope + Stereo Goniometer + Correlation)
+        // Live Telemetry
         const float noiseMag = std::max (std::abs (stL), std::abs (stR));
         scopeEnvAcc = std::max (scopeEnvAcc, e);
         scopeNoiseAcc = std::max (scopeNoiseAcc, noiseMag);
+        if (std::abs (rawMono) > std::abs (scopeInAcc)) scopeInAcc = rawMono;
 
         corrNum  = 0.999f * corrNum  + 0.001f * (stL * stR);
         corrDenL = 0.999f * corrDenL + 0.001f * (stL * stL);
@@ -587,14 +722,17 @@ void NoiseFollowProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
             const int w = scopeWrite.load();
             envScope[(size_t) w] = scopeEnvAcc;
             noiseScope[(size_t) w] = scopeNoiseAcc;
+            inScope[(size_t) w] = juce::jlimit (-1.f, 1.f, scopeInAcc);
             scopeWrite = (w + 1) % scopeSize;
             scopeDecim = 0;
             scopeEnvAcc = 0.f;
             scopeNoiseAcc = 0.f;
+            scopeInAcc = 0.f;
         }
     }
 
     currentEnv = env;
+    currentBright = juce::jlimit (0.f, 1.f, brightEnv);
     currentCutoff = lastModCut;
     const float denom = std::sqrt (corrDenL * corrDenR);
     stereoCorrelation = denom > 1e-7f ? juce::jlimit (-1.f, 1.f, corrNum / denom) : 1.f;

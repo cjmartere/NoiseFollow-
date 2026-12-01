@@ -35,6 +35,7 @@ public:
     bool hasLoadedSample() const;
 
     static float shapeDistortion (float x, int mode, float drive01);
+    static float evalLfoShape (int shape, float phase01, float shVal);
     float getEqMagnitudeDb (double freqHz) const;
 
     juce::AudioProcessorValueTreeState apvts;
@@ -43,8 +44,10 @@ public:
     // Live UI telemetry
     static constexpr int scopeSize = 256;
     static constexpr int gonioSize = 128;
+    static constexpr int numSpecBands = 8;
     std::array<std::atomic<float>, scopeSize> envScope {}, noiseScope {}, inScope {};
     std::array<std::atomic<float>, gonioSize> gonioL {}, gonioR {};
+    std::array<std::atomic<float>, numSpecBands> specBands {};
     std::atomic<int> scopeWrite { 0 };
     std::atomic<int> gonioWrite { 0 };
     std::atomic<float> currentEnv { 0.f };
@@ -52,6 +55,10 @@ public:
     std::atomic<float> currentCutoff { 8000.f };
     std::atomic<float> stereoCorrelation { 1.f };
     std::atomic<float> detectedPitchHz { 0.f };
+    std::atomic<float> currentLfoPhase { 0.f };
+    std::atomic<float> currentLfoVal { 0.f };
+    std::atomic<float> inMeterLevel { 0.f };
+    std::atomic<float> noiseMeterLevel { 0.f };
     std::atomic<int> activeMidiNote { -1 };
 
 private:
@@ -80,7 +87,18 @@ private:
     float brightEnv = 0.f;
     float detHpState = 0.f;
     float detHpPrev = 0.f;
+    float detLpState = 0.f;
     float brightLpState = 0.f;
+
+    // 8-Band Spectral Tightness / Vocoder Engine
+    static constexpr std::array<float, numSpecBands> bandFreqs { 160.f, 320.f, 640.f, 1250.f, 2500.f, 4800.f, 8500.f, 14000.f };
+    std::array<juce::dsp::StateVariableTPTFilter<float>, numSpecBands> detBandFilter;
+    std::array<juce::dsp::StateVariableTPTFilter<float>, numSpecBands> nzBandFilter;
+    std::array<float, numSpecBands> bandEnv {};
+
+    // LFO state
+    double lfoPhaseAcc = 0.0;
+    float lfoShHeld = 0.f;
 
     // MIDI & Audio Pitch Tracking
     int lastMidiNote = 60;
@@ -98,7 +116,7 @@ private:
     std::array<double, 2> noisePhase {};
     std::array<float, 2> prevNoise {}, currNoise {};
     std::array<std::array<float, 7>, 2> pink {};
-    std::array<float, 2> brown {}, held {}, tiltState {};
+    std::array<float, 2> brown {}, held {}, tiltState {}, airHpState {};
     std::array<int, 2> holdCount {};
 
     // Distortion
@@ -124,4 +142,6 @@ private:
     float scopeEnvAcc = 0.f;
     float scopeNoiseAcc = 0.f;
     float scopeInAcc = 0.f;
+    float meterInSmooth = 0.f;
+    float meterNzSmooth = 0.f;
 };

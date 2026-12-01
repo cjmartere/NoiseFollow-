@@ -1,9 +1,10 @@
 cmake_minimum_required(VERSION 3.22)
-project(NoiseFollow VERSION 4.0.0)
+project(NoiseFollow VERSION 5.0.0)
 set(CMAKE_CXX_STANDARD 17)
 add_subdirectory(JUCE)
 juce_add_plugin(NoiseFollow
     COMPANY_NAME "Martere Audio"
+    BUNDLE_ID "com.martereaudio.noisefollow"
     PLUGIN_MANUFACTURER_CODE Mart
     PLUGIN_CODE NzFl
     FORMATS VST3 AU Standalone

@@ -14,10 +14,12 @@ public:
     void releaseResources() override {}
     bool isBusesLayoutSupported (const BusesLayout&) const override;
     void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    using juce::AudioProcessor::processBlock;
+
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override { return true; }
     const juce::String getName() const override { return "NoiseFollow"; }
-    bool acceptsMidi() const override { return false; }
+    bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return false; }
     double getTailLengthSeconds() const override { return 0.5; }
     int getNumPrograms() override { return 1; }
@@ -32,15 +34,24 @@ public:
     juce::String getLoadedSampleName() const;
     bool hasLoadedSample() const;
 
+    // Shared DSP math for UI visualizers
+    static float shapeDistortion (float x, int mode, float drive01);
+    float getEqMagnitudeDb (double freqHz) const;
+
     juce::AudioProcessorValueTreeState apvts;
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
 
+    // Live UI telemetry
     static constexpr int scopeSize = 256;
+    static constexpr int gonioSize = 128;
     std::array<std::atomic<float>, scopeSize> envScope {}, noiseScope {};
+    std::array<std::atomic<float>, gonioSize> gonioL {}, gonioR {};
     std::atomic<int> scopeWrite { 0 };
+    std::atomic<int> gonioWrite { 0 };
     std::atomic<float> currentEnv { 0.f };
-    std::atomic<float> currentCutoff { 6000.f };
-    std::atomic<float> currentNoiseOut { 0.f };
+    std::atomic<float> currentCutoff { 8000.f };
+    std::atomic<float> stereoCorrelation { 1.f };
+    std::atomic<int> activeMidiNote { -1 };
 
 private:
     struct SampleData
@@ -51,28 +62,48 @@ private:
         juce::String filePath;
     };
 
-    float nextBuiltInNoise (int type, int ch, float colorNorm);
+    float nextBuiltInNoise (int type, int ch, float toneNorm);
     float sampleCustom (const SampleData& sd, int ch, double pos) const;
+    void updateEqCoefficients (double sr);
 
     juce::AudioFormatManager formatManager;
     mutable juce::SpinLock sampleLock;
     std::shared_ptr<const SampleData> activeSample;
-    double samplePlayPos = 0.0;
+    double samplePlayPosL = 0.0;
+    double samplePlayPosR = 0.0;
 
     juce::Random rng;
     double sampleRate = 44100.0;
     float env = 0.f;
+    int lastMidiNote = 60;
 
+    // Pitchable noise phase state
+    std::array<double, 2> noisePhase {};
+    std::array<float, 2> prevNoise {}, currNoise {};
     std::array<std::array<float, 7>, 2> pink {};
     std::array<float, 2> brown {}, held {}, tiltState {};
     std::array<int, 2> holdCount {};
+
+    // Distortion bitcrush & tone filter
     std::array<float, 2> crushHeld {};
     std::array<int, 2> crushCounter {};
+    juce::dsp::StateVariableTPTFilter<float> distToneFilter;
 
-    juce::dsp::StateVariableTPTFilter<float> filter;
-    juce::dsp::StateVariableTPTFilter<float> hpf;
+    // Main envelope filter
+    juce::dsp::StateVariableTPTFilter<float> mainFilter;
+
+    // 4-Band Parametric EQ (per channel)
+    std::array<juce::dsp::IIR::Filter<float>, 2> eqHp, eqLow, eqMid, eqHigh;
+    juce::dsp::IIR::Coefficients<float>::Ptr coeffHp, coeffLow, coeffMid, coeffHigh;
+    mutable juce::SpinLock eqLock;
+
+    // Stereo Haas delay & bass-mono crossover
+    juce::dsp::DelayLine<float, juce::dsp::DelayLineInterpolationTypes::Linear> haasDelay { 4800 };
+    std::array<float, 2> monoLpState {};
+    float corrNum = 0.f, corrDenL = 1e-6f, corrDenR = 1e-6f;
 
     int scopeDecim = 0;
+    int gonioDecim = 0;
     float scopeEnvAcc = 0.f;
     float scopeNoiseAcc = 0.f;
 };

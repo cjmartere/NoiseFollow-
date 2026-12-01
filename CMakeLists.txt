@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(NoiseFollow VERSION 2.0.0)
+project(NoiseFollow VERSION 3.0.0)
 set(CMAKE_CXX_STANDARD 17)
 add_subdirectory(JUCE)
 juce_add_plugin(NoiseFollow
@@ -9,7 +9,7 @@ juce_add_plugin(NoiseFollow
     FORMATS VST3 AU Standalone
     PRODUCT_NAME "NoiseFollow"
     IS_SYNTH FALSE
-    NEEDS_MIDI_INPUT FALSE
+    NEEDS_MIDI_INPUT TRUE
     COPY_PLUGIN_AFTER_BUILD FALSE)
 target_sources(NoiseFollow PRIVATE Source/PluginProcessor.cpp Source/PluginEditor.cpp)
 target_compile_definitions(NoiseFollow PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)

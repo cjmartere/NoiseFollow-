@@ -28,8 +28,15 @@ public:
 
 private:
     void timerCallback() override;
+    void setActiveTab (int tab);
     void updateTypeUI();
+    void updateDistModeUI();
     void openSampleChooser();
+
+    void drawScope (juce::Graphics& g);
+    void drawDistortionCurve (juce::Graphics& g, juce::Rectangle<float> r);
+    void drawEqCurve (juce::Graphics& g, juce::Rectangle<float> r);
+    void drawStereoScope (juce::Graphics& g, juce::Rectangle<float> r);
 
     NoiseFollowProcessor& proc;
     MonoStudioLook look;
@@ -39,18 +46,26 @@ private:
         juce::Slider s;
         juce::Label l;
         std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> a;
+        int tab = -1; // -1 = always visible
     };
 
-    std::array<Knob, 15> knobs;
+    std::array<Knob, 30> knobs;
     juce::OwnedArray<juce::TextButton> typeButtons;
+    juce::OwnedArray<juce::TextButton> tabButtons;
+    juce::OwnedArray<juce::TextButton> distButtons;
+
     juce::TextButton importButton { "IMPORT AUDIO" };
-    juce::TextButton scButton { "SIDECHAIN" };
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> scAtt;
+    juce::TextButton scButton     { "SIDECHAIN" };
+    juce::TextButton soloButton   { "SOLO NOISE" };
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> scAtt, soloAtt;
     std::unique_ptr<juce::FileChooser> fileChooser;
 
     juce::Rectangle<int> scopeArea;
+    juce::Rectangle<int> rackArea;
+    juce::Rectangle<int> distVisArea, eqVisArea, stereoVisArea;
+
     std::vector<juce::Point<float>> particles;
     juce::Random rnd;
-    int lastType = -1;
+    int activeTab = 0;
     bool isDraggingFile = false;
 };

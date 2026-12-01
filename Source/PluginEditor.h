@@ -10,18 +10,21 @@ public:
     juce::Font getTextButtonFont (juce::TextButton&, int) override;
 };
 
-class NoiseFollowEditor : public juce::AudioProcessorEditor,
+class NoiseFollowCanvas : public juce::Component,
                           public juce::FileDragAndDropTarget,
                           private juce::Timer
 {
 public:
-    explicit NoiseFollowEditor (NoiseFollowProcessor&);
-    ~NoiseFollowEditor() override;
+    explicit NoiseFollowCanvas (NoiseFollowProcessor&);
+    ~NoiseFollowCanvas() override;
+
+    static constexpr int baseW = 960;
+    static constexpr int baseH = 650;
+
     void paint (juce::Graphics&) override;
     void paintOverChildren (juce::Graphics&) override;
     void resized() override;
 
-    // Interactive Pro-Q style EQ node dragging
     void mouseMove (const juce::MouseEvent&) override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
@@ -39,8 +42,11 @@ private:
     void setActiveTab (int tab);
     void updateChoiceButtons();
     void openSampleChooser();
+    void showPresetMenu();
+    void savePresetChooser();
 
     void drawScope (juce::Graphics& g);
+    void drawSampleWaveform (juce::Graphics& g, juce::Rectangle<float> r);
     void drawLfoVis (juce::Graphics& g, juce::Rectangle<float> r);
     void drawDistortionCurve (juce::Graphics& g, juce::Rectangle<float> r);
     void drawEqCurve (juce::Graphics& g, juce::Rectangle<float> r);
@@ -61,30 +67,67 @@ private:
         int tab = -1;
     };
 
-    std::array<Knob, 38> knobs;
+    std::array<Knob, 42> knobs;
     juce::OwnedArray<juce::TextButton> typeButtons;
     juce::OwnedArray<juce::TextButton> tabButtons;
     juce::OwnedArray<juce::TextButton> detButtons;
+    juce::OwnedArray<juce::TextButton> fltModeButtons;
     juce::OwnedArray<juce::TextButton> lfoShapeButtons;
     juce::OwnedArray<juce::TextButton> distButtons;
 
+    // Header preset & workflow buttons
+    juce::TextButton prevPresetBtn { "<" };
+    juce::TextButton presetMenuBtn { "MID+HI TIGHT" };
+    juce::TextButton nextPresetBtn { ">" };
+    juce::TextButton savePresetBtn { "SAVE" };
+    juce::TextButton mutateBtn     { "MUTATE" };
+    juce::TextButton abBtn         { "A / B" };
+    juce::TextButton copyAbBtn     { "COPY" };
+
     juce::TextButton audioPitchButton { "AUDIO PITCH" };
-    juce::TextButton importButton     { "IMPORT AUDIO" };
+    juce::TextButton importButton     { "IMPORT" };
     juce::TextButton scButton         { "SIDECHAIN" };
-    juce::TextButton lfoSyncButton    { "SYNC" };
-    juce::TextButton soloButton       { "SOLO NOISE" };
+
+    // Per-module bypass toggles
+    juce::TextButton fltOnBtn    { "ON" };
+    juce::TextButton lfoOnBtn    { "ON" };
+    juce::TextButton distOnBtn   { "ON" };
+    juce::TextButton eqOnBtn     { "ON" };
+    juce::TextButton stereoOnBtn { "ON" };
+
+    // Sample tab buttons
+    juce::TextButton smpLoadBtn     { "LOAD SAMPLE" };
+    juce::TextButton smpRevBtn      { "REVERSE" };
+    juce::TextButton smpPingPongBtn { "PING-PONG" };
+    juce::TextButton smpRndStartBtn { "RND START" };
+
+    juce::TextButton lfoSyncButton { "SYNC" };
+    juce::TextButton soloButton    { "SOLO NOISE" };
+
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> audioPitchAtt, scAtt, lfoSyncAtt, soloAtt;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> fltOnAtt, lfoOnAtt, distOnAtt, eqOnAtt, stereoOnAtt;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> smpRevAtt, smpPingPongAtt, smpRndStartAtt;
     std::unique_ptr<juce::FileChooser> fileChooser;
 
-    juce::Rectangle<int> scopeArea;
-    juce::Rectangle<int> rackArea;
-    juce::Rectangle<int> lfoVisArea, distVisArea, eqVisArea, stereoVisArea;
+    juce::Rectangle<int> scopeArea, rackArea;
+    juce::Rectangle<int> sampleVisArea, lfoVisArea, distVisArea, eqVisArea, stereoVisArea;
     juce::Rectangle<int> meterInArea, meterNzArea;
 
     std::vector<juce::Point<float>> particles;
     juce::Random rnd;
     int activeTab = 0;
-    int hoveredEqNode = -1;
-    int draggedEqNode = -1;
+    int hoveredEqNode = -1, draggedEqNode = -1;
+    int draggedSampleHandle = 0; // 0=none, 1=start, 2=end
     bool isDraggingFile = false;
+};
+
+class NoiseFollowEditor : public juce::AudioProcessorEditor
+{
+public:
+    explicit NoiseFollowEditor (NoiseFollowProcessor&);
+    ~NoiseFollowEditor() override = default;
+    void resized() override;
+
+private:
+    NoiseFollowCanvas canvas;
 };
